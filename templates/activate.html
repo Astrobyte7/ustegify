@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Extend your account' if renew else 'Activate your account' }} — {{ brand }}{% endblock %}
+{% block content %}
+<div class="wrap narrow">
+  <div class="panel">
+    <div class="panel-head">
+      <span class="temoji">{{ '⏳' if renew else '🔓' }}</span>
+      <div>
+        <h1>{{ 'Extend your account' if renew else 'Activate your account' }}</h1>
+        <p class="mut small">
+          {% if renew %}Add another {{ account_ttl_days }} days so your pages keep working.
+          {% else %}One payment unlocks the builder — then create as many surprises as you like.{% endif %}
+        </p>
+      </div>
+    </div>
+
+    <div class="pay-sum">
+      <div class="pay-row"><span class="mut">Plan</span><span>{{ account_ttl_days }}-day access</span></div>
+      <div class="pay-row"><span class="mut">Includes</span><span>Unlimited pages · all {{ TEMPLATES|length }} templates</span></div>
+      <div class="pay-row"><span class="mut">Regular price</span><span style="text-decoration:line-through" class="mut">₹{{ mrp }}</span></div>
+      <div class="pay-row total"><span>You pay today</span><span>₹{{ price }}</span></div>
+    </div>
+
+    <ul class="feat">
+      <li>✨ Create as many surprise pages as you like</li>
+      <li>🎨 Every one of the {{ TEMPLATES|length }} templates, unlocked</li>
+      <li>🔒 Each page protected with its own 6-digit code</li>
+      <li>⏳ Everything stays live for {{ account_ttl_days }} days — extend any time</li>
+    </ul>
+
+    {% if payments_live %}
+      {% if order_error %}
+        <div class="testmode" style="border-color:rgba(255,120,120,.4)">⚠️ {{ order_error }}
+          <br><a href="{{ url_for('activate') }}" style="color:var(--gold)">Try again</a>
+          or email <a href="mailto:{{ support_email }}" style="color:var(--gold)">{{ support_email }}</a>.</div>
+      {% else %}
+      <button id="paybtn" class="btn gold big" style="width:100%">
+        {{ 'Extend' if renew else 'Activate' }} · Pay ₹{{ price }} · UPI / Card / NetBanking →</button>
+      <p class="mut small center" style="margin-top:12px">🔒 Secure checkout by Razorpay — UPI, cards, netbanking &amp; wallets.</p>
+      <p class="mut small center" id="paymsg" style="margin-top:8px"></p>
+
+      <form id="vf" method="post" action="{{ url_for('activate_verify') }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <input type="hidden" name="razorpay_order_id">
+        <input type="hidden" name="razorpay_payment_id">
+        <input type="hidden" name="razorpay_signature">
+      </form>
+      <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+      <script>
+      (function () {
+        var btn = document.getElementById('paybtn');
+        var msg = document.getElementById('paymsg');
+        var ORDER_ID = {{ order.id|tojson }};
+
+        function say(text, bad) {
+          msg.textContent = text;
+          msg.style.color = bad ? '#ff9a9a' : '';
+        }
+
+        var opts = {
+          key: {{ rzp_key|tojson }},
+          amount: {{ order.amount }},
+          currency: "INR",
+          name: {{ brand|tojson }},
+          description: {{ (account_ttl_days ~ "-day access")|tojson }},
+          order_id: ORDER_ID,
+          prefill: { name: {{ user.name|tojson }}, email: {{ user.email|tojson }} },
+          theme: { color: "#ff5c8d" },
+          retry: { enabled: true },
+          handler: function (r) {
+            say('Payment received — confirming…');
+            btn.disabled = true;
+            var f = document.getElementById('vf');
+            f.razorpay_order_id.value = r.razorpay_order_id;
+            f.razorpay_payment_id.value = r.razorpay_payment_id;
+            f.razorpay_signature.value = r.razorpay_signature;
+            f.submit();                       /* server verifies the signature */
+          },
+          modal: {
+            ondismiss: function () {          /* user closed the popup */
+              btn.disabled = false;
+              btn.textContent = 'Try payment again →';
+              say('Payment cancelled — nothing has been charged.');
+            }
+          }
+        };
+
+        btn.onclick = function () {
+          try {
+            var rz = new Razorpay(opts);
+            rz.on('payment.failed', function (resp) {
+              var e = (resp && resp.error) || {};
+              btn.disabled = false;
+              say((e.description || 'That payment did not go through.') +
+                  ' No money has been deducted. Please try again.', true);
+              /* tell the server so the order is not left hanging */
+              var fd = new FormData();
+              fd.append('order_id', (e.metadata && e.metadata.order_id) || ORDER_ID);
+              fd.append('reason', [e.code, e.reason, e.description].filter(Boolean).join(' | '));
+              fetch({{ url_for('activate_failed')|tojson }}, { method: 'POST', body: fd })
+                .catch(function () {});
+            });
+            say('');
+            rz.open();
+          } catch (err) {
+            say('Could not open checkout. Please refresh and try again.', true);
+          }
+        };
+      })();
+      </script>
+      {% endif %}
+    {% else %}
+      <div class="testmode">⚙️ <strong>Test mode.</strong> Razorpay keys aren't fully configured yet, so checkout is simulated.
+        Add <span class="mono">RAZORPAY_KEY_ID</span> and <span class="mono">RAZORPAY_KEY_SECRET</span> to accept real
+        UPI &amp; card payments.</div>
+      <form method="post" action="{{ url_for('activate_demo') }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <button class="btn gold big" style="width:100%">Simulate payment of ₹{{ price }} (test) →</button>
+      </form>
+    {% endif %}
+
+    <p class="auth-alt"><a href="{{ url_for('index') }}">← Back to home</a></p>
+  </div>
+</div>
+{% endblock %}
